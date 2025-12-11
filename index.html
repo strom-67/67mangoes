@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Dodge — Enkel HTML/CSS/JS-spel</title>
+  <style>
+    :root{--bg:#0f1724;--panel:#0b1220;--accent:#38bdf8;--danger:#fb7185;--muted:#94a3b8}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial}
+    body{background:linear-gradient(180deg,var(--bg),#071024);color:#e6eef8;display:flex;align-items:center;justify-content:center;padding:24px}
+    .wrap{max-width:900px;width:100%;display:grid;grid-template-columns:1fr 360px;gap:20px}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:12px;padding:16px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+    canvas{display:block;width:100%;height:auto;border-radius:8px;background:#020617}
+    h1{margin:4px 0 8px;font-size:20px}
+    p.small{color:var(--muted);margin:0 0 12px;font-size:13px}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    .btn{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 12px;border-radius:8px;cursor:pointer;color:inherit}
+    .btn.primary{background:var(--accent);color:#022; border:none}
+    .stats{display:flex;flex-direction:column;gap:8px}
+    .stat-row{display:flex;justify-content:space-between;align-items:center;padding:8px;background:rgba(255,255,255,0.02);border-radius:8px}
+    .muted{color:var(--muted);font-size:13px}
+    .small-note{font-size:12px;color:var(--muted);margin-top:8px}
+    .touch-controls{display:none;margin-top:8px}
+    @media (max-width:900px){.wrap{grid-template-columns:1fr;}.touch-controls{display:block}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Dodge — undvik fallande block</h1>
+      <p class="small">Använd piltangenter (← →), A/D eller tryck på vänster/höger på skärmen. Samla poäng ju längre du överlever. Högsta poäng sparas i din webbläsare.</p>
+
+      <canvas id="game" width="720" height="480"></canvas>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
+        <div class="controls">
+          <button id="startBtn" class="btn primary">Starta</button>
+          <button id="pauseBtn" class="btn">Pausa</button>
+          <button id="resetBtn" class="btn">Återställ</button>
+        </div>
+        <div class="muted">Tryck H för hjälp</div>
+      </div>
+
+      <div class="touch-controls">
+        <p class="small muted">Touch-kontroller:</p>
+        <div style="display:flex;gap:12px">
+          <button id="leftTouch" class="btn">◀</button>
+          <button id="rightTouch" class="btn">▶</button>
+        </div>
+      </div>
+
+      <p class="small-note">Pro tips: Spelet blir snabbare med tiden — håll koll på luckor mellan blocken!</p>
+    </div>
+
+    <aside class="card stats">
+      <div class="stat-row"><div>Poäng</div><div id="score">0</div></div>
+      <div class="stat-row"><div>Tid</div><div id="time">0.0 s</div></div>
+      <div class="stat-row"><div>Högsta poäng</div><div id="best">0</div></div>
+      <div class="stat-row"><div>Svårighetsgrad</div><div id="level">1</div></div>
+
+      <h2 style="margin:12px 0 8px;font-size:16px">Fusk/knappar</h2>
+      <p class="small muted">R - starta om · P - pausa · H - hjälp/controls</p>
+
+      <h2 style="margin-top:10px;font-size:16px">Så laddar du upp till GitHub</h2>
+      <ol style="font-size:13px;color:var(--muted);padding-left:16px">
+        <li>Skapa ett nytt repo på GitHub.</li>
+        <li>Skapa filen <code>index.html</code> och klistra in koden från den här filen.</li>
+        <li>Pusha till repo eller använd "Upload files" i webbläsaren.</li>
+      </ol>
+
+    </aside>
+  </div>
+
+  <script>
+    // Enkel 'dodge' - spel
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    let W = canvas.width, H = canvas.height;
+
+    // Game state
+    let running = false;
+    let paused = false;
+    let score = 0;
+    let best = Number(localStorage.getItem('dodge_best') || 0);
+    let startTime = 0;
+    let elapsed = 0;
+    let level = 1;
+
+    // Player
+    const player = {w:60,h:16,x:W/2-30,y:H-40, speed:6, vx:0};
+
+    // Falling blocks
+    let blocks = [];
+    let spawnTimer = 0;
+    let spawnInterval = 90; // frames
+
+    function resizeCanvas(){
+      // keep internal resolution fixed; scale via CSS is fine
+    }
+
+    function resetGame(){
+      blocks = [];
+      score = 0;
+      level = 1;
+      spawnInterval = 90;
+      player.x = W/2 - player.w/2;
+      startTime = performance.now();
+      spawnTimer = 0;
+    }
+
+    function startGame(){
+      resetGame();
+      running = true;
+      paused = false;
+      startTime = performance.now();
+      loop();
+    }
+
+    function pauseGame(){
+      paused = !paused;
+      if(!paused) loop();
+    }
+
+    function endGame(){
+      running = false;
+      if(score > best){
+        best = score;
+        localStorage.setItem('dodge_best', String(best));
+      }
+      updateHUD();
+      // show a simple alert-like overlay
+      setTimeout(()=>{
+        if(confirm('Game over! Din poäng: ' + score + '. Starta om?')){
+          startGame();
+        }
+      },100);
+    }
+
+    function spawnBlock(){
+      const bw = 30 + Math.random()*80;
+      const bx = Math.random()*(W - bw);
+      const speed = 1.2 + Math.random()*1.8 + (level-1)*0.4;
+      blocks.push({x:bx,y:-20,w:bw,h:18, speed});
+    }
+
+    function update(){
+      if(!running || paused) return;
+      // physics
+      player.x += player.vx;
+      if(player.x < 0) player.x = 0;
+      if(player.x + player.w > W) player.x = W - player.w;
+
+      spawnTimer++;
+      if(spawnTimer >= spawnInterval){
+        spawnBlock();
+        spawnTimer = 0;
+      }
+
+      // move blocks
+      for(let b of blocks){
+        b.y += b.speed;
+      }
+      // remove offscreen and reward score
+      blocks = blocks.filter(b => {
+        if(b.y > H){
+          score += Math.round(1 * level);
+          return false;
+        }
+        return true;
+      });
+
+      // difficulty scale
+      elapsed = (performance.now() - startTime)/1000;
+      level = 1 + Math.floor(elapsed / 10);
+      spawnInterval = Math.max(18, 90 - (level-1)*8);
+
+      // collisions
+      for(let b of blocks){
+        if(rectIntersect(player, b)){
+          running = false;
+          endGame();
+        }
+      }
+
+      updateHUD();
+    }
+
+    function rectIntersect(a,b){
+      return !(a.x + a.w < b.x || a.x > b.x + b.w || a.y + a.h < b.y || a.y > b.y + b.h);
+    }
+
+    function draw(){
+      // background grid
+      ctx.clearRect(0,0,W,H);
+      // subtle stars/grid
+      ctx.fillStyle = '#051226';
+      ctx.fillRect(0,0,W,H);
+
+      // draw blocks (enemies)
+      for(let b of blocks){
+        const grad = ctx.createLinearGradient(b.x,b.y,b.x,b.y+b.h);
+        grad.addColorStop(0,'#ff7b7b');
+        grad.addColorStop(1,'#ff3b6b');
+        ctx.fillStyle = grad;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        // a little highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(b.x + 6, b.y + 3, Math.min(30,b.w-12), 4);
+      }
+
+      // player
+      ctx.fillStyle = '#88e3ff';
+      roundRect(ctx, player.x, player.y, player.w, player.h, 6, true, false);
+      // player stripe
+      ctx.fillStyle = 'rgba(2,6,23,0.08)';
+      ctx.fillRect(player.x + 6, player.y, player.w - 12, 4);
+
+      // HUD hint when paused
+      if(!running){
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0, H/2 - 36, W, 72);
+        ctx.fillStyle = '#e6eef8';
+        ctx.textAlign = 'center';
+        ctx.font = '20px system-ui';
+        ctx.fillText('Spelet är stoppat — tryck Starta för att börja', W/2, H/2 + 8);
+      }
+    }
+
+    function loop(){
+      if(!running) { draw(); return; }
+      update();
+      draw();
+      if(running && !paused) requestAnimationFrame(loop);
+    }
+
+    function updateHUD(){
+      document.getElementById('score').textContent = String(score);
+      document.getElementById('best').textContent = String(best);
+      document.getElementById('time').textContent = elapsed.toFixed(1) + ' s';
+      document.getElementById('level').textContent = String(level);
+    }
+
+    // helpers
+    function roundRect(ctx,x,y,w,h,r,fill,stroke){
+      if(typeof r === 'undefined') r=5;
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+      ctx.closePath();
+      if(fill) ctx.fill();
+      if(stroke) ctx.stroke();
+    }
+
+    // input
+    const keys = {};
+    window.addEventListener('keydown', e=>{
+      keys[e.key] = true;
+      if(['ArrowLeft','a','A'].includes(e.key)) player.vx = -player.speed;
+      if(['ArrowRight','d','D'].includes(e.key)) player.vx = player.speed;
+      if(e.key === 'p' || e.key === 'P') pauseGame();
+      if(e.key === 'r' || e.key === 'R') startGame();
+      if(e.key === 'h' || e.key === 'H') alert('Kontroller:\n← / A = vänster\n→ / D = höger\nP = pausa\nR = starta om');
+    });
+    window.addEventListener('keyup', e=>{
+      keys[e.key] = false;
+      if(['ArrowLeft','a','A'].includes(e.key) && !keys['ArrowRight'] && !keys['d']) player.vx = 0;
+      if(['ArrowRight','d','D'].includes(e.key) && !keys['ArrowLeft'] && !keys['a']) player.vx = 0;
+    });
+
+    // touch controls
+    document.getElementById('leftTouch').addEventListener('touchstart', e=>{ e.preventDefault(); player.vx = -player.speed; });
+    document.getElementById('leftTouch').addEventListener('touchend', e=>{ e.preventDefault(); player.vx = 0; });
+    document.getElementById('rightTouch').addEventListener('touchstart', e=>{ e.preventDefault(); player.vx = player.speed; });
+    document.getElementById('rightTouch').addEventListener('touchend', e=>{ e.preventDefault(); player.vx = 0; });
+
+    // simple mouse control: follow cursor horizontally
+    canvas.addEventListener('mousemove', e=>{
+      const rect = canvas.getBoundingClientRect();
+      const mx = (e.clientX - rect.left) * (canvas.width/rect.width);
+      // optionally follow
+      //player.x = mx - player.w/2;
+    });
+
+    // buttons
+    document.getElementById('startBtn').addEventListener('click', startGame);
+    document.getElementById('pauseBtn').addEventListener('click', pauseGame);
+    document.getElementById('resetBtn').addEventListener('click', ()=>{ resetGame(); updateHUD(); draw(); });
+
+    // make canvas crisp on high-DPI
+    (function makeCrisp(){
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(W * ratio);
+      canvas.height = Math.floor(H * ratio);
+      canvas.style.width = W + 'px';
+      canvas.style.height = H + 'px';
+      ctx.setTransform(ratio,0,0,ratio,0,0);
+    })();
+
+    // initial draw
+    resetGame();
+    updateHUD();
+    draw();
+
+    // responsiveness: adjust W/H if container resized
+    window.addEventListener('resize', ()=>{
+      // keep canvas internal size fixed in this simple demo
+    });
+
+  </script>
+</body>
+</html>
